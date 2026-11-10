@@ -1,0 +1,73 @@
+#ifndef DECISION_ENGINE_HPP
+#define DECISION_ENGINE_HPP
+
+#include "poker_types.hpp"
+#include "equity_engine.hpp"
+#include "bayesian_range.hpp"
+#include <string>
+#include <vector>
+#include <map>
+
+namespace poker {
+
+struct DecisionAnalysis {
+    double pot_before_call = 0.0;     // Current pot including villain's bet (R_W)
+    double call_cost = 0.0;           // Amount required for Hero to call (R_L)
+    double sunk_investment = 0.0;     // Money Hero already committed earlier in the hand
+    double proposed_raise_add = 0.0;  // Total amount Hero puts in if raising
+    double required_equity = 0.0;     // E_req = Call / (Pot + Call)
+
+    EquityResult equity_vs_current_range;
+    double equity_edge = 0.0;         // E_current - E_req
+
+    double ev_fold = 0.0;             // Incremental EV of folding = 0.0
+    double ev_call = 0.0;             // EV(Call) = P(W)*R_W + P(T)*((R_W - R_L)/2) - P(L)*R_L
+    double ev_raise = 0.0;            // EV(Raise) incorporating Fold Equity & Continuing Range Equity
+    double fold_equity = 0.0;         // P(Villain Folds to Hero's Raise)
+    double equity_when_called = 0.0;  // Hero's equity against Villain's continuing range
+
+    std::string recommended_action;   // "FOLD", "CALL", or "RAISE"
+    std::string mathematical_rationale;
+};
+
+class DecisionEngine {
+public:
+    static DecisionAnalysis evaluate_spot(
+        const std::array<Card, 2>& hero,
+        const std::vector<Card>& board,
+        Street street,
+        const BayesianRangeEstimator& range_estimator,
+        double pot_before_call,
+        double call_cost,
+        double proposed_raise_total = 0.0,
+        double hero_sunk_investment = 0.0
+    );
+};
+
+// Stage 6 Extension: Counterfactual Regret Minimization (CFR) Solver
+// Demonstrates Nash Equilibrium mixed-strategy approximation via regret matching
+// on Kuhn Poker (the foundational imperfect-information poker game with exact analytic Nash equilibrium).
+struct CFRNode {
+    std::string info_set;
+    std::array<double, 2> regret_sum = {0.0, 0.0};   // Actions: 0 = Pass (Check/Fold), 1 = Bet (Bet/Call)
+    std::array<double, 2> strategy_sum = {0.0, 0.0};
+
+    std::array<double, 2> get_strategy(double realization_weight);
+    std::array<double, 2> get_average_strategy() const;
+};
+
+class KuhnCFRTrainer {
+public:
+    // Runs N iterations of Counterfactual Regret Minimization and returns average game value for Player 1
+    double train(uint32_t iterations, uint64_t seed = 12345);
+
+    const std::map<std::string, CFRNode>& nodes() const { return node_map_; }
+
+private:
+    std::map<std::string, CFRNode> node_map_;
+    double cfr(const std::array<int, 3>& cards, const std::string& history, double p0, double p1);
+};
+
+} // namespace poker
+
+#endif // DECISION_ENGINE_HPP
