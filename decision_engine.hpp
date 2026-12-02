@@ -10,12 +10,35 @@
 
 namespace poker {
 
+enum class SPRZone : uint8_t {
+    Low = 0,     // SPR <= 3.0 (Pot-committed / 3-bet & 4-bet pots)
+    Medium = 1,  // 3.0 < SPR < 9.0 (Standard single-raised pots)
+    High = 2     // SPR >= 9.0 (Deep-stack implied-odds pots)
+};
+
+inline std::string spr_zone_name(SPRZone z) {
+    switch (z) {
+        case SPRZone::Low:    return "Low SPR (<= 3: Pot-Committed)";
+        case SPRZone::Medium: return "Medium SPR (3-9: Balanced)";
+        case SPRZone::High:   return "High SPR (>= 9: Deep-Stack / Polarized)";
+    }
+    return "Unknown";
+}
+
 struct DecisionAnalysis {
     double pot_before_call = 0.0;     // Current pot including villain's bet (R_W)
     double call_cost = 0.0;           // Amount required for Hero to call (R_L)
     double sunk_investment = 0.0;     // Money Hero already committed earlier in the hand
-    double proposed_raise_add = 0.0;  // Total amount Hero puts in if raising
+    double proposed_raise_add = 0.0;  // Total amount Hero puts in if raising (capped at effective stack)
     double required_equity = 0.0;     // E_req = Call / (Pot + Call)
+
+    // Stack-to-Pot Ratio (SPR) & Geometric Bet Sizing
+    double effective_stack = 0.0;        // Min(hero_stack, villain_stack) remaining before Hero acts
+    double spr = 0.0;                    // Effective Stack / Pot Before Call
+    SPRZone spr_zone = SPRZone::Medium;  // Low, Medium, or High SPR regime
+    double geometric_bet_fraction = 0.0; // Bet-to-pot fraction g to stack off evenly over n remaining streets
+    double geometric_bet_size = 0.0;     // g * pot_before_call
+    bool stack_committed = false;        // True if low SPR + equity exceeds commitment threshold
 
     EquityResult equity_vs_current_range;
     double equity_edge = 0.0;         // E_current - E_req
@@ -32,6 +55,13 @@ struct DecisionAnalysis {
 
 class DecisionEngine {
 public:
+    static double compute_spr(double effective_stack, double pot_size);
+    static SPRZone classify_spr(double spr);
+    static int streets_remaining(Street street);
+
+    // Solves SPR = ((1 + 2g)^n - 1) / 2 for g = ((2*SPR + 1)^(1/n) - 1) / 2
+    static double geometric_sizing_fraction(double spr, int num_streets);
+
     static DecisionAnalysis evaluate_spot(
         const std::array<Card, 2>& hero,
         const std::vector<Card>& board,
@@ -40,7 +70,8 @@ public:
         double pot_before_call,
         double call_cost,
         double proposed_raise_total = 0.0,
-        double hero_sunk_investment = 0.0
+        double hero_sunk_investment = 0.0,
+        double effective_stack = -1.0 // If < 0, defaults to 6.0 * pot_before_call
     );
 };
 

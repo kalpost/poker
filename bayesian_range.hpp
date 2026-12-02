@@ -109,12 +109,14 @@ public:
     void apply_blockers(CardMask dead_cards);
 
     // Bayes' Theorem update: P(H | A) = P(A | H) * P(H) / P(A)
-    // Returns P(A) = marginal probability of the observed action across the current range
+    // Returns P(A) = marginal probability of the observed action across the current range.
+    // spr (Stack-to-Pot Ratio) adjusts commitment and range polarization postflop.
     double update_on_action(
         ActionType action,
         Street street,
         const std::vector<Card>& board,
-        double bet_to_pot_ratio = 0.67
+        double bet_to_pot_ratio = 0.67,
+        double spr = 6.0
     );
 
     // Compute likelihood P(A | H) for a specific combo without mutating state
@@ -123,7 +125,8 @@ public:
         ActionType action,
         Street street,
         const std::vector<Card>& board,
-        double bet_to_pot_ratio = 0.67
+        double bet_to_pot_ratio = 0.67,
+        double spr = 6.0
     ) const;
 
     const std::array<double, NUM_COMBOS>& weights() const { return weights_; }

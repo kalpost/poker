@@ -3,8 +3,35 @@
 #include <iomanip>
 #include <algorithm>
 #include <random>
+#include <cmath>
 
 namespace poker {
+
+double DecisionEngine::compute_spr(double effective_stack, double pot_size) {
+    if (pot_size <= 0.0) return 0.0;
+    return std::max(0.0, effective_stack) / pot_size;
+}
+
+SPRZone DecisionEngine::classify_spr(double spr) {
+    if (spr <= 3.0) return SPRZone::Low;
+    if (spr < 9.0) return SPRZone::Medium;
+    return SPRZone::High;
+}
+
+int DecisionEngine::streets_remaining(Street street) {
+    switch (street) {
+        case Street::Preflop: return 4;
+        case Street::Flop:    return 3;
+        case Street::Turn:    return 2;
+        case Street::River:   return 1;
+    }
+    return 1;
+}
+
+double DecisionEngine::geometric_sizing_fraction(double spr, int num_streets) {
+    if (spr <= 0.0 || num_streets <= 0) return 0.0;
+    return 0.5 * (std::pow(2.0 * spr + 1.0, 1.0 / static_cast<double>(num_streets)) - 1.0);
+}
 
 DecisionAnalysis DecisionEngine::evaluate_spot(
     const std::array<Card, 2>& hero,
@@ -14,44 +41,59 @@ DecisionAnalysis DecisionEngine::evaluate_spot(
     double pot_before_call,
     double call_cost,
     double proposed_raise_total,
-    double hero_sunk_investment
+    double hero_sunk_investment,
+    double effective_stack
 ) {
     DecisionAnalysis out;
     out.pot_before_call = pot_before_call;
-    out.call_cost = call_cost;
     out.sunk_investment = hero_sunk_investment;
-    out.proposed_raise_add = proposed_raise_total;
 
-    double final_pot_if_call = pot_before_call + call_cost;
-    out.required_equity = (final_pot_if_call > 0.0) ? (call_cost / final_pot_if_call) : 0.0;
+    // Resolve effective stack and cap call/raise amounts at the effective stack
+    out.effective_stack = (effective_stack >= 0.0) ? effective_stack : (6.0 * pot_before_call);
+    out.call_cost = std::min(call_cost, out.effective_stack);
+    out.proposed_raise_add = (proposed_raise_total > 0.0)
+        ? std::min(proposed_raise_total, out.effective_stack)
+        : 0.0;
+
+    // Compute SPR & Geometric Bet Sizing
+    out.spr = compute_spr(out.effective_stack, pot_before_call);
+    out.spr_zone = classify_spr(out.spr);
+    int n_streets = streets_remaining(street);
+    out.geometric_bet_fraction = geometric_sizing_fraction(out.spr, n_streets);
+    out.geometric_bet_size = out.geometric_bet_fraction * pot_before_call;
+
+    double final_pot_if_call = pot_before_call + out.call_cost;
+    out.required_equity = (final_pot_if_call > 0.0) ? (out.call_cost / final_pot_if_call) : 0.0;
 
     // 1. Compute Hero's exact equity against Villain's current posterior range
     out.equity_vs_current_range = EquityEngine::exact_vs_range(
         hero, board, range_estimator.weights()
     );
     out.equity_edge = out.equity_vs_current_range.equity - out.required_equity;
+    out.stack_committed = (out.spr <= 2.5 && out.equity_vs_current_range.equity >= 0.40);
 
     // 2. Compute EV(Fold) and EV(Call)
-    // Using the exact formula accounting for Wins, Losses, and Ties:
-    // When Hero wins: Hero nets +R_W = pot_before_call
-    // When Hero loses: Hero loses -R_L = -call_cost
-    // When Hero ties: Hero splits the final pot (pot_before_call + call_cost)/2,
-    // so net profit on tie is (pot_before_call + call_cost)/2 - call_cost = (pot_before_call - call_cost)/2.
-    // Note: Algebraically, P(W)*P_pot + P(T)*((P_pot - C)/2) - P(L)*C
-    //       == (P(W) + 0.5*P(T))*(P_pot + C) - C == E * (P_pot + C) - C.
+    // EV(Call) = P(W)*R_W + P(T)*((R_W - R_L)/2) - P(L)*R_L
+    //          == E * (P_pot + C) - C
     double r_win = pot_before_call;
-    double r_loss = call_cost;
-    double r_tie = 0.5 * (pot_before_call - call_cost);
+    double r_loss = out.call_cost;
+    double r_tie = 0.5 * (pot_before_call - out.call_cost);
 
     out.ev_fold = 0.0;
     out.ev_call = out.equity_vs_current_range.win_prob * r_win
                 + out.equity_vs_current_range.tie_prob * r_tie
                 - out.equity_vs_current_range.loss_prob * r_loss;
 
-    // 3. Compute EV(Raise) if a raise size is specified
-    if (proposed_raise_total > call_cost) {
-        double villain_call_extra = proposed_raise_total - call_cost;
-        double raise_to_pot_ratio = villain_call_extra / (pot_before_call + proposed_raise_total);
+    // 3. Compute EV(Raise) if a raise size above call_cost is feasible within effective_stack
+    if (out.proposed_raise_add > out.call_cost) {
+        double villain_call_extra = out.proposed_raise_add - out.call_cost;
+        double raise_to_pot_ratio = villain_call_extra / (pot_before_call + out.proposed_raise_add);
+
+        // Remaining SPR after Hero puts in the raise
+        double post_raise_spr = compute_spr(
+            std::max(0.0, out.effective_stack - out.proposed_raise_add),
+            pot_before_call + out.proposed_raise_add
+        );
 
         // Estimate Villain's fold probability and continuing range when facing Hero's raise
         BayesianRangeEstimator continuing_estimator = range_estimator;
@@ -66,7 +108,7 @@ DecisionAnalysis DecisionEngine::evaluate_spot(
         for (uint16_t i = 0; i < NUM_COMBOS; ++i) {
             if (weights[i] <= 0.0) continue;
             double pf = continuing_estimator.action_likelihood(
-                table[i], ActionType::Fold, street, board, raise_to_pot_ratio * 1.5
+                table[i], ActionType::Fold, street, board, raise_to_pot_ratio * 1.5, post_raise_spr
             );
             p_fold_total += weights[i] * pf;
             continue_weights[i] = weights[i] * (1.0 - pf);
@@ -76,10 +118,8 @@ DecisionAnalysis DecisionEngine::evaluate_spot(
         EquityResult eq_called = EquityEngine::exact_vs_range(hero, board, continue_weights);
         out.equity_when_called = eq_called.equity;
 
-        // If Villain calls the raise, Villain adds villain_call_extra = (proposed_raise_total - call_cost).
-        // Total pot after Villain calls raise = pot_before_call + proposed_raise_total + villain_call_extra.
-        double total_pot_if_raise_called = pot_before_call + proposed_raise_total + villain_call_extra;
-        double ev_when_called = out.equity_when_called * total_pot_if_raise_called - proposed_raise_total;
+        double total_pot_if_raise_called = pot_before_call + out.proposed_raise_add + villain_call_extra;
+        double ev_when_called = out.equity_when_called * total_pot_if_raise_called - out.proposed_raise_add;
 
         out.ev_raise = out.fold_equity * pot_before_call + (1.0 - out.fold_equity) * ev_when_called;
     } else {
@@ -87,7 +127,7 @@ DecisionAnalysis DecisionEngine::evaluate_spot(
     }
 
     // 4. Select EV-maximizing decision
-    if (out.ev_raise > out.ev_call && out.ev_raise > out.ev_fold && proposed_raise_total > call_cost) {
+    if (out.ev_raise > out.ev_call && out.ev_raise > out.ev_fold && out.proposed_raise_add > out.call_cost) {
         out.recommended_action = "RAISE";
     } else if (out.ev_call >= out.ev_fold) {
         out.recommended_action = "CALL";
@@ -97,12 +137,14 @@ DecisionAnalysis DecisionEngine::evaluate_spot(
 
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(2);
-    oss << "Equity = " << (out.equity_vs_current_range.equity * 100.0) << "% vs Required Pot-Odds Equity = "
+    oss << "SPR = " << out.spr << " (" << spr_zone_name(out.spr_zone)
+        << ", GeoBet = " << (out.geometric_bet_fraction * 100.0) << "% pot / $" << out.geometric_bet_size << "). "
+        << "Equity = " << (out.equity_vs_current_range.equity * 100.0) << "% vs Required Pot-Odds Equity = "
         << (out.required_equity * 100.0) << "% (Edge: " << (out.equity_edge >= 0 ? "+" : "")
         << (out.equity_edge * 100.0) << "%). "
         << "EV(Call) = $" << out.ev_call << ", EV(Fold) = $0.00";
-    if (proposed_raise_total > call_cost) {
-        oss << ", EV(Raise to $" << proposed_raise_total << ") = $" << out.ev_raise
+    if (out.proposed_raise_add > out.call_cost) {
+        oss << ", EV(Raise to $" << out.proposed_raise_add << ") = $" << out.ev_raise
             << " [FoldEq=" << (out.fold_equity * 100.0) << "%, EqWhenCalled="
             << (out.equity_when_called * 100.0) << "%]";
     }
@@ -160,7 +202,6 @@ double KuhnCFRTrainer::cfr(const std::array<int, 3>& cards, const std::string& h
     int player = plays % 2;
     int opponent = 1 - player;
 
-    // Terminal states check
     if (plays > 1) {
         bool terminal_pass = (history[plays - 1] == 'p');
         bool double_bet = (history.substr(plays - 2, 2) == "bb");
@@ -170,11 +211,9 @@ double KuhnCFRTrainer::cfr(const std::array<int, 3>& cards, const std::string& h
             if (history == "pp") {
                 return is_player_card_higher ? 1.0 : -1.0;
             } else {
-                // History is "bp" or "pbp" -> player who bet wins +1
                 return 1.0;
             }
         } else if (double_bet) {
-            // History is "bb" or "pbb" -> showdown for 2 chips
             return is_player_card_higher ? 2.0 : -2.0;
         }
     }

@@ -23,10 +23,8 @@ void print_header(const std::string& title) {
 void run_stage1_evaluator_tests() {
     print_header("STAGE 1: 7-CARD HAND EVALUATOR & COMBINATORIAL VERIFICATION");
 
-    // Verify total 2-card combos = 1,326
     assert(ComboTable::all().size() == 1326);
 
-    // Test all 9 hand categories + Royal Flush & Wheel Straight (A-2-3-4-5)
     uint32_t royal_flush = HandEvaluator::evaluate_cards(parse_cards("As Ks Qs Js Ts 2d 3c"));
     uint32_t str_flush   = HandEvaluator::evaluate_cards(parse_cards("9h 8h 7h 6h 5h As Kd"));
     uint32_t steel_wheel = HandEvaluator::evaluate_cards(parse_cards("As 2s 3s 4s 5s Kd Qc"));
@@ -61,11 +59,9 @@ void run_stage1_evaluator_tests() {
 void run_stage2_ak_on_k8532_verification() {
     print_header("STAGE 2: EXACT COMBINATORIAL AUDIT (HERO: AK ON K-8-5-3-2 RAINBOW BOARD)");
 
-    // Hero holds Ah Ks; Board is Kd 8c 5h 3s 2d (no 3-of-a-suit on board -> zero flushes possible)
     std::array<Card, 2> hero = {parse_card("Ah"), parse_card("Ks")};
     std::vector<Card> board = parse_cards("Kd 8c 5h 3s 2d");
 
-    // 1. Uniform Prior (Unweighted: every remaining 2-card hand equally likely)
     BayesianRangeEstimator uniform_est(OpponentProfile::uniform_random());
     uniform_est.reset_uniform(mask_of(hero[0]) | mask_of(hero[1]));
     for (Card b : board) uniform_est.apply_blockers(mask_of(b));
@@ -84,7 +80,6 @@ void run_stage2_ak_on_k8532_verification() {
               << "Unweighted (Uniform) Equity E = P(W) + 0.5*P(T) = "
               << std::setprecision(4) << (rep.uniform_equity * 100.0) << "%\n\n";
 
-    // Assert exact mathematical identity: 122 beating, 6 tying, 862 losing out of 990
     assert(rep.total_valid_opponent_combos == 990);
     assert(rep.combos_beating_hero == 122);
     assert(rep.combos_tying_hero == 6);
@@ -121,7 +116,6 @@ void run_stage2_ak_on_k8532_verification() {
               << "  TOTAL BEATING COMBOS: 3 (AA) + 1 (KK) + 12 (88,55,33,22) + 24 (K8,K5,K3,K2)\n"
               << "                        + 54 (85,83,82,53,52,32) + 12 (A4) + 16 (64) = 122 / 990.\n";
 
-    // Now compare Uniform Equity vs TAG Range Equity after Preflop Raise + Postflop Aggression
     BayesianRangeEstimator tag_est(OpponentProfile::tight_aggressive());
     CardMask hero_mask = mask_of(hero[0]) | mask_of(hero[1]);
     tag_est.initialize_preflop_prior(hero_mask);
@@ -135,16 +129,13 @@ void run_stage2_ak_on_k8532_verification() {
               << "  - Raw Uniform Equity (all 990 hands equally likely)           : "
               << std::setprecision(2) << (rep.uniform_equity * 100.0) << "%\n"
               << "  - Bayesian Posterior Equity (after TAG PFR, Flop/Turn Call, River Raise): "
-              << (tag_eq.equity * 100.0) << "%\n"
-              << "    (Offsuit two-pairs like 83o/52o/32o were pruned preflop, while sets AA/KK/88/55\n"
-              << "     and suited wheel/connector straights A4s/64s were amplified by river raise!)\n";
+              << (tag_eq.equity * 100.0) << "%\n";
 }
 
 // Stage 2 Part B: Exact Enumeration vs Monte Carlo Simulation Convergence Benchmark
 void run_monte_carlo_convergence_test() {
     print_header("STAGE 2B: EXACT ENUMERATION VS. MONTE CARLO CONVERGENCE BENCHMARK");
 
-    // Pre-flop & Flop benchmark: As Ks vs QQ on Ad 8s 5s
     std::array<Card, 2> hero = {parse_card("As"), parse_card("Ks")};
     std::vector<Card> flop = parse_cards("Ad 8s 5s");
 
@@ -186,12 +177,6 @@ void run_monte_carlo_convergence_test() {
 void run_stage3_and_4_bayesian_walkthrough() {
     print_header("STAGE 3 & 4: BAYESIAN RANGE ESTIMATION & EV DECISION ENGINE WALKTHROUGH");
 
-    // Scenario from prompt:
-    // Hero holds As Ks. Board: Ad 8s 5s 2h.
-    // Opponent actions:
-    // 1. Raises preflop.
-    // 2. Calls Hero's flop bet on [Ad 8s 5s].
-    // 3. Raises Hero's turn bet on [Ad 8s 5s 2h].
     std::array<Card, 2> hero = {parse_card("As"), parse_card("Ks")};
     std::vector<Card> flop_board = parse_cards("Ad 8s 5s");
     std::vector<Card> turn_board = parse_cards("Ad 8s 5s 2h");
@@ -204,17 +189,14 @@ void run_stage3_and_4_bayesian_walkthrough() {
         BayesianRangeEstimator est(profile);
         est.initialize_preflop_prior(hero_mask);
 
-        // Step 1: Opponent Raises Preflop
         est.update_on_action(ActionType::BetOrRaise, Street::Preflop, {}, 0.75);
         std::map<std::string, double> p_preflop;
         for (const auto& h : tracked_hands) p_preflop[h] = est.probability_of_rank_pair(h);
 
-        // Step 2: Opponent Calls Flop Bet on [Ad 8s 5s]
         est.update_on_action(ActionType::Call, Street::Flop, flop_board, 0.67);
         std::map<std::string, double> p_flop;
         for (const auto& h : tracked_hands) p_flop[h] = est.probability_of_rank_pair(h);
 
-        // Step 3: Opponent Raises Turn Bet on [Ad 8s 5s 2h]
         est.update_on_action(ActionType::BetOrRaise, Street::Turn, turn_board, 0.75);
         std::map<std::string, double> p_turn;
         for (const auto& h : tracked_hands) p_turn[h] = est.probability_of_rank_pair(h);
@@ -244,22 +226,20 @@ void run_stage3_and_4_bayesian_walkthrough() {
                       << comment << "\n";
         }
 
-        // Stage 4 Decision Engine Evaluation on the Turn facing Opponent's Turn Raise:
-        // Suppose Pot before Hero's turn bet was $100. Hero bet $60, Villain raised to $180.
-        // Current Pot before Hero's call = $100 + $60 + $180 = $340.
-        // Cost for Hero to call = $120 ($180 - $60).
-        // Hero can also consider a 3-bet jam to $420 total additional ($300 on top of Villain's $180).
         DecisionAnalysis dec = DecisionEngine::evaluate_spot(
             hero, turn_board, Street::Turn, est,
             /*pot_before_call=*/340.0,
             /*call_cost=*/120.0,
             /*proposed_raise_total=*/420.0,
-            /*hero_sunk_investment=*/110.0
+            /*hero_sunk_investment=*/110.0,
+            /*effective_stack=*/680.0
         );
 
-        std::cout << "\n  [Turn Decision Analysis - Pot = $340, Call = $120, Optional Jam = $420]\n"
-                  << "  * Hero Hand              : As Ks (Top Pair Top Kicker + Nut Spade Flush Draw: 9 Spade outs)\n"
-                  << "  * Hero Equity vs Range   : " << std::setprecision(2) << (dec.equity_vs_current_range.equity * 100.0)
+        std::cout << "\n  [Turn Decision Analysis - Pot = $340, Call = $120, Jam = $420, EffStack = $680]\n"
+                  << "  * SPR & Geometric Sizing : SPR = " << std::setprecision(2) << dec.spr
+                  << " (" << spr_zone_name(dec.spr_zone) << "), 2-Street GeoBet = "
+                  << (dec.geometric_bet_fraction * 100.0) << "% pot ($" << dec.geometric_bet_size << ")\n"
+                  << "  * Hero Equity vs Range   : " << (dec.equity_vs_current_range.equity * 100.0)
                   << "%  (Win: " << (dec.equity_vs_current_range.win_prob * 100.0)
                   << "%, Tie: " << (dec.equity_vs_current_range.tie_prob * 100.0)
                   << "%, Loss: " << (dec.equity_vs_current_range.loss_prob * 100.0) << "%)\n"
@@ -272,17 +252,72 @@ void run_stage3_and_4_bayesian_walkthrough() {
                   << "  * Recommended Decision   : " << dec.recommended_action << "\n";
     };
 
-    // Compare Tight-Aggressive (TAG) vs Loose-Aggressive (LAG) vs Online Learned Profile
     run_for_profile(OpponentProfile::tight_aggressive());
     run_for_profile(OpponentProfile::loose_aggressive());
 
-    // Demonstrate Online Historical Learning (OpponentTendencyTracker)
     OpponentTendencyTracker tracker;
     for (int i = 0; i < 40; ++i) tracker.record_preflop_participation(true, true);
     for (int i = 0; i < 20; ++i) tracker.record_preflop_participation(false, false);
-    for (int i = 0; i < 12; ++i) tracker.record_showdown_aggressive_action(true);  // caught bluffing 12 times
-    for (int i = 0; i < 8; ++i)  tracker.record_showdown_aggressive_action(false); // value bet 8 times
+    for (int i = 0; i < 12; ++i) tracker.record_showdown_aggressive_action(true);
+    for (int i = 0; i < 8; ++i)  tracker.record_showdown_aggressive_action(false);
     run_for_profile(tracker.to_profile("Empirical Bayesian Learned Profile (Historical Bluffer)"));
+}
+
+// Stage 4B Verification: Stack-to-Pot Ratio (SPR) & Geometric Bet Sizing Audit
+void run_stage4b_spr_sensitivity_test() {
+    print_header("STAGE 4B: STACK-TO-POT RATIO (SPR) & GEOMETRIC SIZING SENSITIVITY");
+
+    // Verify exact closed-form geometric bet sizing identities:
+    // SPR = 4.0 over 2 streets -> g = (sqrt(9) - 1)/2 = 1.00 (100% pot per street)
+    // SPR = 13.0 over 3 streets -> g = (cbrt(27) - 1)/2 = 1.00 (100% pot per street)
+    assert(std::abs(DecisionEngine::geometric_sizing_fraction(4.0, 2) - 1.0) < 1e-9);
+    assert(std::abs(DecisionEngine::geometric_sizing_fraction(13.0, 3) - 1.0) < 1e-9);
+    std::cout << "[PASS] Geometric bet sizing identities verified: SPR=4 (2 streets) -> 100% pot; "
+              << "SPR=13 (3 streets) -> 100% pot.\n\n";
+
+    std::array<Card, 2> hero = {parse_card("As"), parse_card("Ks")};
+    std::vector<Card> flop_board = parse_cards("Ad 8s 5s");
+    std::vector<Card> turn_board = parse_cards("Ad 8s 5s 2h");
+    CardMask hero_mask = mask_of(hero[0]) | mask_of(hero[1]);
+
+    double pot = 340.0;
+    double call_cost = 120.0;
+
+    std::cout << "Comparing Hero As Ks facing TAG Turn Raise on [Ad 8s 5s 2h] (Pot=$340, Call=$120):\n";
+    std::cout << "  " << std::left << std::setw(10) << "SPR"
+              << std::setw(14) << "Eff. Stack"
+              << std::setw(14) << "2-St GeoBet"
+              << std::setw(14) << "Hero Eq(%)"
+              << std::setw(14) << "FoldEq(%)"
+              << std::setw(14) << "EV(Call)"
+              << std::setw(14) << "EV(Raise)"
+              << "Decision\n"
+              << "  ----------------------------------------------------------------------------------------------------\n";
+
+    for (double target_spr : {2.0, 6.0, 12.0}) {
+        double eff_stack = target_spr * pot;
+        BayesianRangeEstimator est(OpponentProfile::tight_aggressive());
+        est.initialize_preflop_prior(hero_mask);
+        est.update_on_action(ActionType::BetOrRaise, Street::Preflop, {}, 0.75, target_spr * 1.5);
+        est.update_on_action(ActionType::Call, Street::Flop, flop_board, 0.67, target_spr * 1.3);
+        est.update_on_action(ActionType::BetOrRaise, Street::Turn, turn_board, 0.75, target_spr);
+
+        double raise_size = std::min(eff_stack, 420.0);
+        DecisionAnalysis dec = DecisionEngine::evaluate_spot(
+            hero, turn_board, Street::Turn, est,
+            pot, call_cost, raise_size, 110.0, eff_stack
+        );
+
+        std::cout << "  " << std::left << std::fixed << std::setprecision(1)
+                  << std::setw(10) << dec.spr
+                  << "$" << std::setw(13) << dec.effective_stack
+                  << std::setprecision(1) << std::setw(14) << (std::to_string(static_cast<int>(dec.geometric_bet_fraction * 100.0)) + "% pot")
+                  << std::setprecision(2) << std::setw(14) << (dec.equity_vs_current_range.equity * 100.0)
+                  << std::setw(14) << (dec.fold_equity * 100.0)
+                  << "$" << std::setw(13) << dec.ev_call
+                  << "$" << std::setw(13) << dec.ev_raise
+                  << dec.recommended_action << "\n";
+    }
 }
 
 // Stage 6 Verification: Counterfactual Regret Minimization (CFR) Nash Equilibrium
@@ -334,6 +369,7 @@ int main() {
     run_stage2_ak_on_k8532_verification();
     run_monte_carlo_convergence_test();
     run_stage3_and_4_bayesian_walkthrough();
+    run_stage4b_spr_sensitivity_test();
     run_stage6_cfr_demonstration();
 
     std::cout << "\nAll mathematical assertions and engine stages verified with zero errors.\n";
